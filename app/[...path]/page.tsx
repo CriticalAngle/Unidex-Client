@@ -1,15 +1,15 @@
 "use client";
 
-import api, { error } from "@/app/api";
+import api, { BASE_URL, error } from "@/app/api";
 import {
   Button,
   Link,
   Modal,
   SearchField,
-  SearchFieldInput,
   Separator,
   Spinner,
-  Tooltip,
+  Surface,
+  Tooltip
 } from "@heroui/react";
 import hljs from "highlight.js";
 import {
@@ -18,6 +18,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   SearchIcon,
+  SettingsIcon,
 } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -26,9 +27,10 @@ import { NodeRendererProps, Tree, TreeApi } from "react-arborist";
 import ReactMarkdown from "react-markdown";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import csharp from "react-syntax-highlighter/dist/esm/languages/hljs/csharp";
-import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { nightOwl as codeTheme } from "react-syntax-highlighter/dist/esm/styles/prism";
 import remarkGfm from "remark-gfm";
 import { v4 as uuid } from "uuid";
+import SearchModal from "../search-modal";
 
 hljs.registerLanguage("csharp", csharp);
 
@@ -45,12 +47,23 @@ type ArboristTreeNode = {
   link: string;
 };
 
+type SearchResult = {
+  url: string,
+  title: string,
+  summary: string,
+  index: number,
+}
+
 export default function ({ params }: { params: Promise<{ path: string[] }> }) {
   const [markdown, setMarkdown] = useState<string | null>(null);
   const [switchButtonLink, setSwitchButtonLink] = useState("");
   const [toc, setToc] = useState<ArboristTreeNode[]>([]);
   const [sidebarHeight, setSidebarHeight] = useState(0);
-  const [open, setOpen] = useState(false);
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [searchTextInput, setSearchTextInput] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
 
   const sidebarRef = useRef<HTMLDivElement>(null);
   const treeRef = useRef<TreeApi<ArboristTreeNode>>(null);
@@ -118,12 +131,44 @@ export default function ({ params }: { params: Promise<{ path: string[] }> }) {
     return () => window.removeEventListener("resize", resize);
   }, []);
 
+  useEffect(() => {
+    if (!searchText) {
+      setSearching(false);
+      return;
+    }
+
+    setSearching(true);
+
+    const timeout = setTimeout(async () => {
+      const url = new URL(BASE_URL + "search");
+
+      const { path } = await params;
+
+      const isManual = path.find((element) => element == "Manual") != null;
+      const version = (path[0] != "Manual" && path[0] != "ScriptReference") ? path[0] : "";
+
+      url.searchParams.append("version", version);
+      url.searchParams.append("type", isManual ? "1" : "2");
+      url.searchParams.append("query", searchText);
+
+      const response = await api.get(url.toString());
+      if (error(response)) return;
+
+      console.log(response.data);
+
+      setSearchResults(response.data);
+      setSearching(false);
+    }, 300);
+
+    return () => clearTimeout(timeout);
+  }, [searchText])
+
   const TreeNode = ({ node, style, dragHandle }: NodeRendererProps<any>) => {
     return (
       <div
         style={style}
         ref={dragHandle}
-        className="flex flex-row flex-nowrap items-center link h-full"
+        className="flex flex-row flex-nowrap items-center link h-full mr-8 min-w-0"
       >
         <Separator orientation="vertical" />
         {!node.isLeaf ? (
@@ -136,22 +181,24 @@ export default function ({ params }: { params: Promise<{ path: string[] }> }) {
               transform: `rotate(${node.isOpen ? "0" : "-90"}deg)`,
             }}
           />
-        ) : (
-          false
-        )}
+        ) : false}
+
         {node.data.link != "null" ? (
           <Link
             href={node.data.link}
-            style={{
-              paddingLeft: node.isLeaf ? 28 : 0,
-            }}
-            className="underline"
+            style={{ paddingLeft: node.isLeaf ? 28 : 0 }}
+            className="underline truncate min-w-0 flex-1"
           >
             {node.data.name}
             <Link.Icon />
           </Link>
         ) : (
-          <div onClick={() => node.toggle()}>{node.data.name}</div>
+          <div
+            onClick={() => node.toggle()}
+            className="truncate min-w-0"
+          >
+            {node.data.name}
+          </div>
         )}
       </div>
     );
@@ -166,38 +213,14 @@ export default function ({ params }: { params: Promise<{ path: string[] }> }) {
   }
 
   return (
-    <main className="h-screen w-full flex flex-row items-stretch">
-      <Modal isOpen={open} onOpenChange={setOpen}>
-        <Modal.Backdrop variant="blur">
-          <Modal.Container size="lg" placement="top">
-            <Modal.Dialog>
-              <Modal.CloseTrigger />
-              <Modal.Header>
-                <Modal.Heading>Search the docs</Modal.Heading>
-              </Modal.Header>
-              <Modal.Body className="flex flex-col gap-2 items-stretch">
-                <SearchField name="search" variant="secondary">
-                  <SearchField.Group>
-                    <SearchField.SearchIcon />
-                    <SearchField.Input
-                      placeholder="Search..."
-                    />
-                    <SearchField.ClearButton />
-                  </SearchField.Group>
-                </SearchField>
-                <Button className={'w-full'}>
-                  Enter
-                </Button>
-              </Modal.Body>
-              <Modal.Footer className="flex flex-col items-center">
-                <Spinner />
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+    <main className="h-screen w-full flex flex-col items-stretch">
+      <SearchModal
+        isOpen={searchModalOpen}
+        onOpenChange={setSearchModalOpen}
+        params={params}
+      />
 
-      <div id="sidebar" className="p-4 flex flex-col overflow-scroll min-w-100">
+      <div id="navbar-container" className="w-full p-4 flex flex-row items-center justify-between">
         <Image
           src={"/logo.avif"}
           width={0}
@@ -207,127 +230,140 @@ export default function ({ params }: { params: Promise<{ path: string[] }> }) {
           alt="logo"
         />
 
-        <div ref={sidebarRef} className="grow">
-          <Tree
-            ref={treeRef}
-            width={"100%"}
-            data={toc}
-            height={sidebarHeight}
-            openByDefault={false}
-            rowHeight={36}
-          >
-            {TreeNode}
-          </Tree>
+        <div id="navbar" className="gap-4 flex flex-row">
+          <Tooltip delay={500} closeDelay={0}>
+            <Button
+              size="lg"
+              isIconOnly
+              variant="secondary"
+              onPress={() => setSearchModalOpen(true)}
+            >
+              <SearchIcon />
+            </Button>
+            <Tooltip.Content>Search Docs</Tooltip.Content>
+          </Tooltip>
+
+          <Tooltip delay={500} closeDelay={0}>
+            <Button
+              isDisabled={switchButtonLink.length == 0}
+              size="lg"
+              isIconOnly
+              variant="secondary"
+              onPress={async () => {
+                router.push(switchButtonLink);
+              }}
+            >
+              <ArrowUpDownIcon />
+            </Button>
+            <Tooltip.Content>Switch to Scripting API</Tooltip.Content>
+          </Tooltip>
+
+          <Tooltip delay={500} closeDelay={0}>
+            <Button
+              size="lg"
+              isIconOnly
+              variant="secondary"
+              onPress={() => window.open("https://unity.com/games", "_blank")}
+            >
+              <ExternalLinkIcon />
+            </Button>
+            <Tooltip.Content>Go to Unity</Tooltip.Content>
+          </Tooltip>
+
+
+          <Tooltip delay={500} closeDelay={0}>
+            <Button size="lg" isIconOnly variant="secondary">
+              <SettingsIcon />
+            </Button>
+            <Tooltip.Content>Settings</Tooltip.Content>
+          </Tooltip>
+
         </div>
       </div>
-      <div
-        id="content"
-        className="p-16 grow prose dark:prose-invert max-w-none overflow-y-scroll"
-      >
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={{
-            code({ node, className, children, ...props }) {
-              const match = /language-(\w+)/.exec(className || "");
-              const code = String(children).replace(/\n$/, "");
-              const isBlock = code.includes("\n");
+      <Separator />
+      <div className="flex flex-row flex-1 overflow-hidden">
 
-              // Explicit language or fall back to autodetect
-              const language =
-                match?.[1] ??
-                hljs.highlightAuto(code, [
-                  "csharp",
-                  "javascript",
-                  "typescript",
-                  "python",
-                  "bash",
-                  "json",
-                  "xml",
-                  "sql",
-                ]).language ??
-                "plaintext";
+        <div id="sidebar" className="flex h-full w-1/4">
+          <div className="flex flex-col flex-1 h-full">
+            <div ref={sidebarRef} className="grow">
+              <Tree
+                ref={treeRef}
+                width={"100%"}
+                data={toc}
+                height={sidebarHeight}
+                openByDefault={false}
+                rowHeight={36}
+                disableDrag
+                disableDrop
+                disableEdit
+                disableMultiSelection
+                disableSelect
+              >
+                {TreeNode}
+              </Tree>
+            </div>
+          </div>
+        </div>
 
-              return isBlock ? (
-                <div className="relative">
-                  <Button
-                    isIconOnly
-                    className={"absolute top-2 right-2"}
-                    onPress={() => navigator.clipboard.writeText(code)}
-                  >
-                    <CopyIcon />
-                  </Button>
-                  <SyntaxHighlighter
-                    language={language}
-                    style={oneDark}
-                    PreTag="div"
-                    showLineNumbers={true}
-                    wrapLines={true}
-                  >
-                    {code}
-                  </SyntaxHighlighter>
-                </div>
-              ) : (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            },
-          }}
+        <div
+          id="content"
+          className="p-16 grow prose dark:prose-invert max-w-none overflow-y-auto flex-1"
         >
-          {markdown}
-        </ReactMarkdown>
-      </div>
-      <div id="navbar" className="p-8 gap-4 flex flex-col">
-        <Tooltip delay={500} closeDelay={0}>
-          <Button
-            size="lg"
-            isIconOnly
-            variant="secondary"
-            onPress={() => setOpen(true)}
-          >
-            <SearchIcon />
-          </Button>
-          <Tooltip.Content>Search Docs</Tooltip.Content>
-        </Tooltip>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              code({ node, className, children, ...props }) {
+                const match = /language-(\w+)/.exec(className || "");
+                const code = String(children).replace(/\n$/, "");
+                const isBlock = code.includes("\n");
 
-        <Tooltip delay={500} closeDelay={0}>
-          <Button
-            isDisabled={switchButtonLink.length == 0}
-            size="lg"
-            isIconOnly
-            variant="secondary"
-            onPress={async () => {
-              const { path } = await params;
-              console.log(switchButtonLink);
-              router.push(switchButtonLink);
+                // Explicit language or fall back to autodetect
+                const language =
+                  match?.[1] ??
+                  hljs.highlightAuto(code, [
+                    "csharp",
+                    "javascript",
+                    "typescript",
+                    "python",
+                    "bash",
+                    "json",
+                    "xml",
+                    "sql",
+                  ]).language ??
+                  "plaintext";
+
+                return isBlock ? (
+                  <div className="relative">
+                    <Button
+                      isIconOnly
+                      className={"absolute top-2 right-2"}
+                      onPress={() => navigator.clipboard.writeText(code)}
+                    >
+                      <CopyIcon />
+                    </Button>
+                    <SyntaxHighlighter
+                      language={language}
+                      style={codeTheme}
+                      PreTag="div"
+                      showLineNumbers={true}
+                      wrapLines={true}
+                    >
+                      {code}
+                    </SyntaxHighlighter>
+                  </div>
+                ) : (
+                  <code className={className} {...props}>
+                    {children}
+                  </code>
+                );
+              },
             }}
           >
-            <ArrowUpDownIcon />
-          </Button>
-          <Tooltip.Content>Switch to Scripting API</Tooltip.Content>
-        </Tooltip>
-
-        <Tooltip delay={500} closeDelay={0}>
-          <Button
-            size="lg"
-            isIconOnly
-            variant="secondary"
-            onPress={() => window.open("https://unity.com/games", "_blank")}
-          >
-            <ExternalLinkIcon />
-          </Button>
-          <Tooltip.Content>Go to Unity</Tooltip.Content>
-        </Tooltip>
-
-        {/*
-        <Tooltip delay={500} closeDelay={0}>
-          <Button size="lg" isIconOnly variant="secondary">
-            <SettingsIcon />
-          </Button>
-          <Tooltip.Content>Settings</Tooltip.Content>
-        </Tooltip>
-        */}
+            {markdown}
+          </ReactMarkdown>
+          <div className="h-64" />
+        </div>
       </div>
-    </main>
+    </main >
   );
 }
